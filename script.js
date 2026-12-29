@@ -247,8 +247,8 @@ const SIM_MODES = {
       "<strong>Firewalled State-Space Model:</strong> Absent orders contribute zero precision update (&delta;&Lambda; = 0), keeping latent physiology drift-free while the 90% uncertainty cone widens monotonically across silence."
   },
   pkpd: {
-    naiveLabel: "Trough-Only Visits",
-    fwLabel: "Censoring-Aware + Early Check",
+    naiveLabel: "Trough-Only",
+    fwLabel: "Tobit + Early Check",
     captionNaive:
       "<strong>Trough-Only Clinic Visits:</strong> Sampling solely at late pre-dose troughs aliases fast post-treatment clearance onto slow rebound, while treating sub-floor scans as interior values biases forecasts.",
     captionFw:
@@ -442,19 +442,8 @@ class DynamicsSimulator {
     ctx.font = "500 10.5px 'JetBrains Mono', monospace";
     ctx.fillText("8-HOUR UNMEASURED GAP (0 LABS)", toX(gapStart) + 8, pad.t + 14);
 
-    // Clinical threshold line
+    // Clinical threshold line (drawn over ribbon later too; keep subtle backing)
     const threshY = toY(0.66);
-    ctx.save();
-    ctx.strokeStyle = tk.warn;
-    ctx.lineWidth = 1.4;
-    ctx.setLineDash([5, 4]);
-    ctx.beginPath();
-    ctx.moveTo(pad.l, threshY);
-    ctx.lineTo(pad.l + pw, threshY);
-    ctx.stroke();
-    ctx.restore();
-    ctx.fillStyle = tk.warn;
-    ctx.fillText("Alert threshold", pad.l + 6, threshY - 6);
 
     const trueFn = (u) => 0.34 + 0.44 * Math.pow(u, 1.35) + 0.03 * Math.sin(u * 14);
     const estFn = (u) => {
@@ -540,6 +529,20 @@ class DynamicsSimulator {
       }
     });
 
+    // Draw threshold line on top of ribbon so it never breaks across the gap
+    ctx.save();
+    ctx.strokeStyle = tk.warn;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(pad.l, threshY);
+    ctx.lineTo(pad.l + pw, threshY);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = tk.warn;
+    ctx.font = "500 10.5px 'JetBrains Mono', monospace";
+    ctx.fillText("Alert threshold", pad.l + 6, threshY - 6);
+
     // Axis labels
     ctx.fillStyle = tk.subtle;
     ctx.font = "400 10.5px 'JetBrains Mono', monospace";
@@ -563,9 +566,6 @@ class DynamicsSimulator {
     ctx.lineTo(pad.l + pw, floorY);
     ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = tk.warn;
-    ctx.font = "500 10.5px 'JetBrains Mono', monospace";
-    ctx.fillText("Detection floor (left-censored LLOQ)", pad.l + 8, floorY + 15);
 
     // True fast resorption + slow washout rebound across two cycles
     const trueFn = (u) => {
@@ -641,6 +641,13 @@ class DynamicsSimulator {
         }
       }
     });
+
+    // Draw LLOQ label cleanly at bottom-right inside floor band, clear of curve
+    ctx.fillStyle = tk.warn;
+    ctx.font = "500 10.5px 'JetBrains Mono', monospace";
+    const lloqLabel = "Detection floor (left-censored LLOQ)";
+    const lw = ctx.measureText(lloqLabel).width;
+    ctx.fillText(lloqLabel, pad.l + pw - lw - 8, pad.t + ph - 7);
 
     ctx.fillStyle = tk.subtle;
     ctx.font = "400 10.5px 'JetBrains Mono', monospace";

@@ -7,7 +7,7 @@
   --ink-subtle: #6b7280;
   --border: #e3e2dc;
   --accent: #0f4c5c;
-  --accent-soft: #e6f0f2;
+  --accent-soft: rgba(15, 76, 92, 0.12);
   --warn: #b45309;
   --warn-soft: rgba(180, 83, 9, 0.14);
   --danger: #b91c1c;
@@ -1028,7 +1028,7 @@ a:hover {
   .nav-inner {
     flex-direction: column;
     align-items: stretch;
-    padding: 10px 0 8px;
+    padding: 10px 16px 8px;
     gap: 8px;
   }
   .theme-btn-desktop {
