@@ -234,6 +234,502 @@ const SOFTWARE = [
   }
 ];
 
+/* =========================================================================
+   Interactive 3-Tab Canvas "Observation Firewall" Dynamical Simulator
+   ========================================================================= */
+const SIM_MODES = {
+  ehr: {
+    naiveLabel: "Naive Entangled",
+    fwLabel: "Firewalled State-Space",
+    captionNaive:
+      "<strong>Naive Entangled Model:</strong> During an 8-hour unmeasured overnight gap, missing lab draws are misread as clinical stability—pulling predicted risk falsely downward below the alert threshold.",
+    captionFw:
+      "<strong>Firewalled State-Space Model:</strong> Absent orders contribute zero precision update (&delta;&Lambda; = 0), keeping latent physiology drift-free while the 90% uncertainty cone widens monotonically across silence."
+  },
+  pkpd: {
+    naiveLabel: "Trough-Only Visits",
+    fwLabel: "Censoring-Aware + Early Check",
+    captionNaive:
+      "<strong>Trough-Only Clinic Visits:</strong> Sampling solely at late pre-dose troughs aliases fast post-treatment clearance onto slow rebound, while treating sub-floor scans as interior values biases forecasts.",
+    captionFw:
+      "<strong>Censoring-Aware Filter + Early Check:</strong> Modeling the detection floor (LLOQ) and adding a single early post-dose check resolves acute clearance kinetics and tightens relapse trajectories."
+  },
+  wearable: {
+    naiveLabel: "Raw Observed Signal",
+    fwLabel: "Mechanistic Separation",
+    captionNaive:
+      "<strong>Raw Free-Living Signal:</strong> Aperiodic nocturnal movement and ambient perturbations inject transient heating spikes that mask the underlying cardiovascular and circadian trajectory.",
+    captionFw:
+      "<strong>Mechanistic State Separation:</strong> Explicitly modeling activity-driven heating and passive cooling strips transient perturbations in the time domain to recover the stationary endogenous physiology."
+  }
+};
+
+class DynamicsSimulator {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.mode = "ehr";
+    this.firewalled = true;
+    this.reducedMotion =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.playing = !this.reducedMotion;
+    this.progress = this.reducedMotion ? 1 : 0.25;
+    this.lastTs = 0;
+
+    this.resize();
+    window.addEventListener("resize", () => this.resize());
+    this.updateCopy();
+    this.draw();
+    requestAnimationFrame((ts) => this.tick(ts));
+  }
+
+  getTokens() {
+    const cs = getComputedStyle(document.documentElement);
+    return {
+      surface: cs.getPropertyValue("--surface").trim() || "#ffffff",
+      ink: cs.getPropertyValue("--ink").trim() || "#141923",
+      muted: cs.getPropertyValue("--ink-muted").trim() || "#4b5563",
+      subtle: cs.getPropertyValue("--ink-subtle").trim() || "#6b7280",
+      border: cs.getPropertyValue("--border").trim() || "#e3e2dc",
+      accent: cs.getPropertyValue("--accent").trim() || "#0f4c5c",
+      accentSoft: cs.getPropertyValue("--accent-soft").trim() || "rgba(15,76,92,0.14)",
+      warn: cs.getPropertyValue("--warn").trim() || "#b45309",
+      warnSoft: cs.getPropertyValue("--warn-soft").trim() || "rgba(180,83,9,0.14)",
+      danger: cs.getPropertyValue("--danger").trim() || "#b91c1c",
+      dangerSoft: cs.getPropertyValue("--danger-soft").trim() || "rgba(185,28,28,0.12)"
+    };
+  }
+
+  resize() {
+    const rect = this.canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.w = Math.max(320, rect.width);
+    this.h = Math.max(210, rect.height);
+    this.canvas.width = Math.round(this.w * dpr);
+    this.canvas.height = Math.round(this.h * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.draw();
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.progress = this.reducedMotion ? 1 : 0.15;
+    this.updateCopy();
+    this.draw();
+  }
+
+  setFirewalled(val) {
+    this.firewalled = val;
+    this.updateCopy();
+    this.draw();
+  }
+
+  togglePlay() {
+    this.playing = !this.playing;
+    if (this.playing && this.progress >= 1) this.progress = 0.05;
+    return this.playing;
+  }
+
+  updateCopy() {
+    const m = SIM_MODES[this.mode];
+    const btnNaive = document.getElementById("sim-btn-naive");
+    const btnFw = document.getElementById("sim-btn-firewalled");
+    btnNaive.textContent = m.naiveLabel;
+    btnFw.textContent = m.fwLabel;
+    btnNaive.classList.toggle("active", !this.firewalled);
+    btnFw.classList.toggle("active", this.firewalled);
+    btnNaive.setAttribute("aria-pressed", String(!this.firewalled));
+    btnFw.setAttribute("aria-pressed", String(this.firewalled));
+
+    document.getElementById("sim-caption").innerHTML = this.firewalled
+      ? m.captionFw
+      : m.captionNaive;
+
+    const tk = this.getTokens();
+    const legendEl = document.getElementById("sim-legend");
+    if (this.mode === "ehr") {
+      legendEl.innerHTML = `
+        <span class="leg-item"><i class="leg-swatch" style="background:${tk.subtle}"></i>True latent state</span>
+        <span class="leg-item"><i class="leg-swatch" style="background:${this.firewalled ? tk.accent : tk.danger}"></i>${this.firewalled ? "Firewalled belief ± 90% CI" : "Naive drift"}</span>
+        <span class="leg-item"><i class="leg-swatch" style="background:${tk.warn}"></i>Clinical alert threshold</span>
+      `;
+    } else if (this.mode === "pkpd") {
+      legendEl.innerHTML = `
+        <span class="leg-item"><i class="leg-swatch" style="background:${tk.subtle}"></i>True tissue kinetics</span>
+        <span class="leg-item"><i class="leg-swatch" style="background:${this.firewalled ? tk.accent : tk.danger}"></i>${this.firewalled ? "Tobit-filtered curve" : "Aliased trough fit"}</span>
+        <span class="leg-item"><i class="leg-swatch" style="background:${tk.warn}"></i>Detection floor (LLOQ)</span>
+      `;
+    } else {
+      legendEl.innerHTML = `
+        <span class="leg-item"><i class="leg-swatch" style="background:${tk.subtle}"></i>Observed wearable signal</span>
+        <span class="leg-item"><i class="leg-swatch" style="background:${tk.warn}"></i>Activity bursts</span>
+        <span class="leg-item"><i class="leg-swatch" style="background:${tk.accent}"></i>Deconfounded physiology</span>
+      `;
+    }
+  }
+
+  tick(ts) {
+    if (!this.lastTs) this.lastTs = ts;
+    const dt = Math.min(0.05, (ts - this.lastTs) / 1000);
+    this.lastTs = ts;
+
+    if (this.playing) {
+      this.progress += dt * 0.14;
+      if (this.progress > 1.28) this.progress = 0.08;
+      this.draw();
+    }
+    requestAnimationFrame((t) => this.tick(t));
+  }
+
+  draw() {
+    const ctx = this.ctx;
+    const tk = this.getTokens();
+    const w = this.w;
+    const h = this.h;
+    const pad = { l: 46, r: 22, t: 24, b: 32 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+    const cursor = Math.min(1, Math.max(0.06, this.progress));
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle horizontal grid
+    ctx.strokeStyle = tk.border;
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 3; i++) {
+      const y = pad.t + (ph * i) / 3;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+    }
+
+    const toX = (u) => pad.l + u * pw;
+    const toY = (v) => pad.t + (1 - v) * ph;
+
+    if (this.mode === "ehr") {
+      this.drawEhr(ctx, tk, pad, pw, ph, toX, toY, cursor);
+    } else if (this.mode === "pkpd") {
+      this.drawPkpd(ctx, tk, pad, pw, ph, toX, toY, cursor);
+    } else {
+      this.drawWearable(ctx, tk, pad, pw, ph, toX, toY, cursor);
+    }
+
+    // Playhead indicator
+    if (cursor < 0.995) {
+      const cx = toX(cursor);
+      ctx.save();
+      ctx.strokeStyle = tk.accent;
+      ctx.globalAlpha = 0.35;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, pad.t);
+      ctx.lineTo(cx, h - pad.b);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  drawEhr(ctx, tk, pad, pw, ph, toX, toY, cursor) {
+    const gapStart = 0.38;
+    const gapEnd = 0.84;
+
+    // Silent gap shading
+    ctx.fillStyle = this.firewalled ? tk.accentSoft : tk.dangerSoft;
+    ctx.fillRect(toX(gapStart), pad.t, toX(gapEnd) - toX(gapStart), ph);
+
+    ctx.fillStyle = tk.subtle;
+    ctx.font = "500 10.5px 'JetBrains Mono', monospace";
+    ctx.fillText("8-HOUR UNMEASURED GAP (0 LABS)", toX(gapStart) + 8, pad.t + 14);
+
+    // Clinical threshold line
+    const threshY = toY(0.66);
+    ctx.save();
+    ctx.strokeStyle = tk.warn;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(pad.l, threshY);
+    ctx.lineTo(pad.l + pw, threshY);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = tk.warn;
+    ctx.fillText("Alert threshold", pad.l + 6, threshY - 6);
+
+    const trueFn = (u) => 0.34 + 0.44 * Math.pow(u, 1.35) + 0.03 * Math.sin(u * 14);
+    const estFn = (u) => {
+      if (u <= gapStart) return trueFn(u);
+      if (u <= gapEnd) {
+        const g = (u - gapStart) / (gapEnd - gapStart);
+        if (this.firewalled) {
+          return trueFn(gapStart) + 0.19 * g;
+        }
+        // Phantom stabilization downward drift
+        return trueFn(gapStart) - 0.23 * Math.sin(g * Math.PI * 0.78);
+      }
+      return trueFn(u);
+    };
+    const halfWidthFn = (u) => {
+      if (u <= gapStart) return 0.045;
+      if (u <= gapEnd) {
+        const g = (u - gapStart) / (gapEnd - gapStart);
+        return this.firewalled ? 0.045 + 0.18 * Math.pow(g, 0.85) : 0.045 + 0.025 * g;
+      }
+      return 0.05;
+    };
+
+    const steps = 110;
+    const maxStep = Math.max(2, Math.floor(steps * cursor));
+
+    // Uncertainty ribbon
+    ctx.beginPath();
+    for (let i = 0; i <= maxStep; i++) {
+      const u = i / steps;
+      const x = toX(u);
+      const y = toY(Math.min(0.98, estFn(u) + halfWidthFn(u)));
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    for (let i = maxStep; i >= 0; i--) {
+      const u = i / steps;
+      const x = toX(u);
+      const y = toY(Math.max(0.02, estFn(u) - halfWidthFn(u)));
+      ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = this.firewalled ? tk.accentSoft : tk.dangerSoft;
+    ctx.fill();
+
+    // True latent curve (dashed)
+    ctx.save();
+    ctx.strokeStyle = tk.subtle;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (let i = 0; i <= maxStep; i++) {
+      const u = i / steps;
+      const x = toX(u);
+      const y = toY(trueFn(u));
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Model estimate line
+    ctx.strokeStyle = this.firewalled ? tk.accent : tk.danger;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    for (let i = 0; i <= maxStep; i++) {
+      const u = i / steps;
+      const x = toX(u);
+      const y = toY(estFn(u));
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Observed lab draws
+    const drawTimes = [0.06, 0.14, 0.23, 0.31, 0.38, 0.85, 0.94];
+    ctx.fillStyle = tk.ink;
+    drawTimes.forEach((t) => {
+      if (t <= cursor) {
+        ctx.beginPath();
+        ctx.arc(toX(t), toY(trueFn(t)), 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    // Axis labels
+    ctx.fillStyle = tk.subtle;
+    ctx.font = "400 10.5px 'JetBrains Mono', monospace";
+    ctx.fillText("Dense monitoring", pad.l, pad.t + ph + 20);
+    ctx.fillText("Overnight gap", toX(0.54), pad.t + ph + 20);
+    ctx.fillText("Return draw", toX(0.84), pad.t + ph + 20);
+  }
+
+  drawPkpd(ctx, tk, pad, pw, ph, toX, toY, cursor) {
+    const floorVal = 0.22;
+    const floorY = toY(floorVal);
+
+    // Detection floor band
+    ctx.fillStyle = tk.warnSoft;
+    ctx.fillRect(pad.l, floorY, pw, pad.t + ph - floorY);
+    ctx.save();
+    ctx.strokeStyle = tk.warn;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(pad.l, floorY);
+    ctx.lineTo(pad.l + pw, floorY);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = tk.warn;
+    ctx.font = "500 10.5px 'JetBrains Mono', monospace";
+    ctx.fillText("Detection floor (left-censored LLOQ)", pad.l + 8, floorY + 15);
+
+    // True fast resorption + slow washout rebound across two cycles
+    const trueFn = (u) => {
+      const c1 = 0.78 * Math.exp(-u * 14) + 0.08 + 0.42 * Math.pow(Math.max(0, u - 0.36), 1.6);
+      return Math.min(0.92, c1);
+    };
+    const estFn = (u) => {
+      if (this.firewalled) return trueFn(u);
+      // Trough-only slow aliased fit
+      return 0.72 * Math.exp(-u * 2.7) + 0.24 * Math.pow(u, 1.4) + 0.12;
+    };
+
+    const steps = 110;
+    const maxStep = Math.max(2, Math.floor(steps * cursor));
+
+    // Uncertainty band
+    ctx.beginPath();
+    for (let i = 0; i <= maxStep; i++) {
+      const u = i / steps;
+      const bw = this.firewalled ? 0.055 : 0.09;
+      const y = toY(Math.min(0.98, estFn(u) + bw));
+      if (i === 0) ctx.moveTo(toX(u), y);
+      else ctx.lineTo(toX(u), y);
+    }
+    for (let i = maxStep; i >= 0; i--) {
+      const u = i / steps;
+      const bw = this.firewalled ? 0.055 : 0.09;
+      const y = toY(Math.max(0.03, estFn(u) - bw));
+      ctx.lineTo(toX(u), y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = this.firewalled ? tk.accentSoft : tk.dangerSoft;
+    ctx.fill();
+
+    // True curve
+    ctx.save();
+    ctx.strokeStyle = tk.subtle;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (let i = 0; i <= maxStep; i++) {
+      const u = i / steps;
+      if (i === 0) ctx.moveTo(toX(u), toY(trueFn(u)));
+      else ctx.lineTo(toX(u), toY(trueFn(u)));
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Model fit
+    ctx.strokeStyle = this.firewalled ? tk.accent : tk.danger;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    for (let i = 0; i <= maxStep; i++) {
+      const u = i / steps;
+      if (i === 0) ctx.moveTo(toX(u), toY(estFn(u)));
+      else ctx.lineTo(toX(u), toY(estFn(u)));
+    }
+    ctx.stroke();
+
+    // Visits: baseline + troughs (+ Day-7 check when firewalled)
+    const visits = this.firewalled ? [0.02, 0.14, 0.56, 0.92] : [0.02, 0.56, 0.92];
+    visits.forEach((t) => {
+      if (t <= cursor) {
+        const val = Math.max(floorVal, trueFn(t));
+        ctx.fillStyle = t === 0.14 ? tk.accent : tk.ink;
+        ctx.beginPath();
+        ctx.arc(toX(t), toY(val), t === 0.14 ? 4.8 : 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        if (t === 0.14) {
+          ctx.fillStyle = tk.accent;
+          ctx.font = "500 10.5px 'JetBrains Mono', monospace";
+          ctx.fillText("Early check", toX(t) + 7, toY(val) - 5);
+        }
+      }
+    });
+
+    ctx.fillStyle = tk.subtle;
+    ctx.font = "400 10.5px 'JetBrains Mono', monospace";
+    ctx.fillText("Dose (t=0)", pad.l, pad.t + ph + 20);
+    ctx.fillText("Maintenance trough", toX(0.5), pad.t + ph + 20);
+    ctx.fillText("Washout rebound", toX(0.82), pad.t + ph + 20);
+  }
+
+  drawWearable(ctx, tk, pad, pw, ph, toX, toY, cursor) {
+    const spikes = [
+      { t: 0.19, amp: 0.25 },
+      { t: 0.44, amp: 0.31 },
+      { t: 0.67, amp: 0.22 },
+      { t: 0.83, amp: 0.27 }
+    ];
+    const endoFn = (u) => 0.44 + 0.18 * Math.sin(u * Math.PI * 2 - 0.8);
+    const spikeResponse = (u) => {
+      let s = 0;
+      for (const sp of spikes) {
+        if (u >= sp.t) s += sp.amp * Math.exp(-(u - sp.t) * 18);
+      }
+      return s;
+    };
+    const rawFn = (u) => Math.min(0.95, endoFn(u) + spikeResponse(u) + 0.015 * Math.sin(u * 55));
+
+    const steps = 140;
+    const maxStep = Math.max(2, Math.floor(steps * cursor));
+
+    // Activity burst impulses along baseline
+    ctx.fillStyle = tk.warn;
+    spikes.forEach((sp) => {
+      if (sp.t <= cursor) {
+        const x = toX(sp.t);
+        const bh = sp.amp * 85;
+        ctx.globalAlpha = 0.7;
+        ctx.fillRect(x - 2.5, pad.t + ph - bh, 5, bh);
+        ctx.globalAlpha = 1;
+      }
+    });
+
+    // Observed raw signal
+    ctx.strokeStyle = this.firewalled ? tk.subtle : tk.danger;
+    ctx.lineWidth = this.firewalled ? 1.5 : 2.3;
+    ctx.beginPath();
+    for (let i = 0; i <= maxStep; i++) {
+      const u = i / steps;
+      if (i === 0) ctx.moveTo(toX(u), toY(rawFn(u)));
+      else ctx.lineTo(toX(u), toY(rawFn(u)));
+    }
+    ctx.stroke();
+
+    // Mechanistically deconfounded endogenous curve
+    if (this.firewalled) {
+      ctx.strokeStyle = tk.accent;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      for (let i = 0; i <= maxStep; i++) {
+        const u = i / steps;
+        if (i === 0) ctx.moveTo(toX(u), toY(endoFn(u)));
+        else ctx.lineTo(toX(u), toY(endoFn(u)));
+      }
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = tk.subtle;
+    ctx.font = "400 10.5px 'JetBrains Mono', monospace";
+    ctx.fillText("Sleep onset", pad.l, pad.t + ph + 20);
+    ctx.fillText("Aperiodic activity heating bursts", toX(0.35), pad.t + ph + 20);
+    ctx.fillText("Wake", toX(0.91), pad.t + ph + 20);
+  }
+}
+
+/* =========================================================================
+   Rendering Publications, Metrics Strip & Software
+   ========================================================================= */
+function renderMetricsStrip() {
+  const total = PUBLICATIONS.length;
+  const lead = PUBLICATIONS.filter((p) => p.isLead).length;
+  const codeRepos = SOFTWARE.filter((s) => s.kind.startsWith("Code")).length;
+  const datasets = SOFTWARE.filter((s) => s.kind.includes("Dataset")).length;
+
+  document.getElementById("metrics-strip").innerHTML = `
+    <span class="metric-item"><strong>${total}</strong> Public Works</span>
+    <span class="metric-item"><strong>${lead}</strong> First / Co-First</span>
+    <span class="metric-item"><strong>${codeRepos}</strong> Open Codebases</span>
+    <span class="metric-item"><strong>${datasets}</strong> Archived Benchmark Dataset</span>
+  `;
+}
+
 function renderPublications(filter = "all") {
   const container = document.getElementById("pub-list");
   const filtered = PUBLICATIONS.filter((p) => {
@@ -267,7 +763,7 @@ function renderPublications(filter = "all") {
           <p class="pub-authors">${p.authors}</p>
           <div class="pub-actions">
             ${linksHtml}
-            <button class="pub-link js-summary-btn" data-id="${p.id}" type="button">Summary</button>
+            <button class="pub-link js-summary-btn" data-id="${p.id}" aria-expanded="false" aria-controls="sum-${p.id}" type="button">Summary</button>
             <button class="pub-link js-bib-btn" data-id="${p.id}" type="button">BibTeX</button>
           </div>
           <div id="sum-${p.id}" class="pub-summary">${p.summary}</div>
@@ -295,38 +791,89 @@ function renderSoftware() {
   ).join("");
 }
 
-// Theme management
-(function initTheme() {
+// Theme management (supports both desktop & mobile toggle buttons + simulator repaint)
+let simulatorInstance = null;
+
+function initTheme() {
   const saved = localStorage.getItem("jhb-theme");
   const prefersDark =
     window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   const initial = saved || (prefersDark ? "dark" : "light");
   document.documentElement.setAttribute("data-theme", initial);
 
-  document.getElementById("theme-toggle").addEventListener("click", () => {
+  const toggleHandler = () => {
     const current = document.documentElement.getAttribute("data-theme");
     const next = current === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     localStorage.setItem("jhb-theme", next);
-  });
-})();
+    if (simulatorInstance) {
+      simulatorInstance.updateCopy();
+      simulatorInstance.draw();
+    }
+  };
+
+  document.getElementById("theme-toggle").addEventListener("click", toggleHandler);
+  document.getElementById("theme-toggle-mobile").addEventListener("click", toggleHandler);
+}
 
 // Init page
 document.addEventListener("DOMContentLoaded", () => {
+  initTheme();
   document.getElementById("year").textContent = new Date().getFullYear();
+  renderMetricsStrip();
   renderPublications("all");
   renderSoftware();
 
-  // Filter chips
+  // Init Canvas Simulator
+  const canvas = document.getElementById("dynamics-canvas");
+  if (canvas) {
+    simulatorInstance = new DynamicsSimulator(canvas);
+
+    document.querySelectorAll(".sim-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".sim-tab").forEach((t) => {
+          t.classList.remove("active");
+          t.setAttribute("aria-selected", "false");
+        });
+        tab.classList.add("active");
+        tab.setAttribute("aria-selected", "true");
+        simulatorInstance.setMode(tab.dataset.mode);
+      });
+    });
+
+    document.getElementById("sim-btn-naive").addEventListener("click", () => {
+      simulatorInstance.setFirewalled(false);
+    });
+    document.getElementById("sim-btn-firewalled").addEventListener("click", () => {
+      simulatorInstance.setFirewalled(true);
+    });
+
+    const playBtn = document.getElementById("sim-play-btn");
+    if (!simulatorInstance.playing) {
+      playBtn.textContent = "▶";
+      playBtn.setAttribute("aria-label", "Play animation");
+    }
+    playBtn.addEventListener("click", () => {
+      const isPlaying = simulatorInstance.togglePlay();
+      playBtn.textContent = isPlaying ? "❚❚" : "▶";
+      playBtn.setAttribute("aria-label", isPlaying ? "Pause animation" : "Play animation");
+    });
+  }
+
+  // Filter chips with aria-selected
   document.querySelectorAll(".filter-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".filter-chip").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".filter-chip").forEach((b) => {
+        b.classList.remove("active");
+        b.setAttribute("aria-selected", "false");
+      });
       btn.classList.add("active");
+      btn.setAttribute("aria-selected", "true");
       renderPublications(btn.dataset.filter);
     });
   });
 
-  // Delegated Summary & BibTeX handlers
+  // Delegated Summary (with aria-expanded) & BibTeX handlers
   const dialog = document.getElementById("bibtex-dialog");
   const bibContent = document.getElementById("bibtex-content");
   const copyBtn = document.getElementById("bib-copy");
@@ -335,7 +882,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const sumBtn = e.target.closest(".js-summary-btn");
     if (sumBtn) {
       const box = document.getElementById(`sum-${sumBtn.dataset.id}`);
-      box.classList.toggle("open");
+      const isOpen = box.classList.toggle("open");
+      sumBtn.setAttribute("aria-expanded", String(isOpen));
       return;
     }
 

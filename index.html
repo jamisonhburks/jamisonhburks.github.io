@@ -17,13 +17,24 @@
 <body>
   <header class="site-header">
     <div class="container nav-inner">
-      <a href="#top" class="brand-mark">Jamison H. Burks<span>, PhD</span></a>
+      <div class="nav-brand-row">
+        <a href="#top" class="brand-mark">Jamison H. Burks<span>, PhD</span></a>
+        <button id="theme-toggle-mobile" class="theme-btn theme-btn-mobile" type="button" aria-label="Toggle color theme" title="Toggle light/dark theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
       <nav class="site-nav" aria-label="Primary navigation">
         <a href="#research">Research</a>
         <a href="#publications">Publications</a>
         <a href="#software">Code &amp; Data</a>
         <a href="#trajectory">Trajectory</a>
-        <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark theme">
+        <button id="theme-toggle" class="theme-btn theme-btn-desktop" type="button" aria-label="Toggle color theme" title="Toggle light/dark theme">
           <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
             <circle cx="12" cy="12" r="4"></circle>
             <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"></path>
@@ -60,8 +71,9 @@
             <a class="pill" href="https://github.com/jamisonhburks" target="_blank" rel="noopener">GitHub ↗</a>
             <a class="pill" href="https://orcid.org/0000-0003-4816-5704" target="_blank" rel="noopener">ORCID ↗</a>
             <a class="pill" href="https://openalex.org/authors/a5114545519" target="_blank" rel="noopener">OpenAlex ↗</a>
-            <!-- Drop assets/Jamison_Burks_CV.pdf to activate direct CV download -->
+            <!-- Uncomment once assets/Jamison_Burks_CV.pdf is committed:
             <a class="pill" href="assets/Jamison_Burks_CV.pdf" target="_blank" rel="noopener">CV (PDF)</a>
+            -->
           </div>
         </div>
 
@@ -92,7 +104,7 @@
       </div>
     </section>
 
-    <!-- RESEARCH PROGRAM / 3 PILLARS -->
+    <!-- RESEARCH PROGRAM + INTERACTIVE DYNAMICAL SIMULATOR -->
     <section id="research" class="section">
       <div class="container">
         <div class="section-head">
@@ -102,25 +114,41 @@
           </p>
         </div>
 
-        <!-- Schematic Architecture Strip -->
-        <div class="firewall-diagram" aria-label="Conceptual schematic separating latent physiology from observation processes">
-          <div class="fw-box fw-bio">
-            <span class="fw-tag">Latent Stream A · Human Physiology</span>
-            <strong>Continuous-Time Biological State</strong>
-            <p>Organ-coupled kinetics, circadian/ultradian rhythms, treatment pharmacodynamics &amp; genetic set-points</p>
+        <!-- Interactive 3-Tab Dynamical Phenomenon Simulator -->
+        <div class="sim-shell" aria-label="Interactive observation firewall dynamics simulator">
+          <div class="sim-topbar">
+            <div class="sim-tabs" role="tablist" aria-label="Select dynamical phenomenon">
+              <button class="sim-tab active" role="tab" aria-selected="true" data-mode="ehr" type="button">
+                <span class="sim-tab-idx">01</span> Monitoring Gaps (EHRs)
+              </button>
+              <button class="sim-tab" role="tab" aria-selected="false" data-mode="pkpd" type="button">
+                <span class="sim-tab-idx">02</span> Detection-Floor PK/PD
+              </button>
+              <button class="sim-tab" role="tab" aria-selected="false" data-mode="wearable" type="button">
+                <span class="sim-tab-idx">03</span> Behavioral Deconfounding
+              </button>
+            </div>
+
+            <div class="sim-controls">
+              <div class="sim-segmented" role="group" aria-label="Model comparison toggle">
+                <button id="sim-btn-naive" class="seg-btn" type="button" aria-pressed="false">Naive Model</button>
+                <button id="sim-btn-firewalled" class="seg-btn active" type="button" aria-pressed="true">Firewalled Model</button>
+              </div>
+              <button id="sim-play-btn" class="sim-icon-btn" type="button" aria-label="Pause animation" title="Pause or resume animation">❚❚</button>
+            </div>
           </div>
-          <div class="fw-divider">
-            <span class="fw-badge">Observation Firewall</span>
-            <div class="fw-arrow">⎯⎯▶</div>
-            <span class="fw-sub">Zero reverse leakage</span>
+
+          <div class="sim-canvas-wrap">
+            <canvas id="dynamics-canvas" aria-label="Animated physiological state-space visualization"></canvas>
           </div>
-          <div class="fw-box fw-obs">
-            <span class="fw-tag">Observed Stream B · Sensor &amp; Care Process</span>
-            <strong>Measurement Physics &amp; Clinical Workflow</strong>
-            <p>Diagnostic ordering vigilance, visit schedules, detection-floor censoring, scanner drift &amp; behavioral confounders</p>
+
+          <div class="sim-footer">
+            <div class="sim-caption" id="sim-caption"></div>
+            <div class="sim-legend" id="sim-legend"></div>
           </div>
         </div>
 
+        <!-- 3 Research Pillars -->
         <div class="pillars-grid">
           <article class="pillar-card">
             <div class="pillar-num">Pillar I</div>
@@ -128,6 +156,17 @@
             <p>
               Real-world health records and biobanks record clinical suspicion, ordering habits, and opportunistic billing alongside disease. We develop continuous-time dynamical world models and multimodal health representations across inpatient, outpatient, and population cohorts (UK Biobank, <em>All of Us</em>) that isolate de-confounded disease trajectories, treatment responses, and uncoded chronic illness.
             </p>
+            <div class="pillar-spark" aria-hidden="true">
+              <svg viewBox="0 0 260 44" width="100%" height="44" preserveAspectRatio="none">
+                <path class="sp-band" d="M8,30 Q65,28 115,24 T252,10 L252,32 Q180,34 115,32 T8,34 Z" />
+                <path class="sp-line" d="M8,32 Q65,30 115,27 T252,20" />
+                <g class="sp-ticks">
+                  <line x1="18" y1="4" x2="18" y2="11" /><line x1="34" y1="4" x2="34" y2="11" />
+                  <line x1="52" y1="4" x2="52" y2="11" /><line x1="78" y1="4" x2="78" y2="11" />
+                  <line x1="196" y1="4" x2="196" y2="11" /><line x1="234" y1="4" x2="234" y2="11" />
+                </g>
+              </svg>
+            </div>
             <ul class="pillar-tags">
               <li>Longitudinal EHRs</li>
               <li>Informative Monitoring</li>
@@ -142,6 +181,17 @@
             <p>
               Clinical trials and longitudinal specialty clinics sample patients at sparse, adaptive visit intervals subject to assay detection floors and device drift. By combining censoring-aware state-space pharmacokinetic/pharmacodynamic filtering with flexible longitudinal representations, we quantify time-resolved relapse risk (e.g., Phase 3 tuberculosis trials) and optimize trial sampling cadences.
             </p>
+            <div class="pillar-spark" aria-hidden="true">
+              <svg viewBox="0 0 260 44" width="100%" height="44" preserveAspectRatio="none">
+                <rect class="sp-floor" x="0" y="31" width="260" height="13" />
+                <line class="sp-dash" x1="0" y1="31" x2="260" y2="31" />
+                <path class="sp-line" d="M8,10 C28,34 65,35 120,33 C170,31 205,22 252,12" />
+                <circle class="sp-dot" cx="10" cy="11" r="2.6" />
+                <circle class="sp-dot" cx="40" cy="27" r="2.6" />
+                <circle class="sp-dot" cx="155" cy="31" r="2.6" />
+                <circle class="sp-dot" cx="242" cy="14" r="2.6" />
+              </svg>
+            </div>
             <ul class="pillar-tags">
               <li>Phase 3 Clinical Trials</li>
               <li>State-Space PK/PD</li>
@@ -156,6 +206,12 @@
             <p>
               High-frequency wearables, continuous glucose monitors (CGM), and electrophysiological waveforms remove episodic clinic sampling bias but introduce severe behavioral and environmental confounding. We design physics-informed state-space models, multiscale complexity metrics (MSAAD), and sex-aware feature pipelines that extract stationary physiological parameters at population scale.
             </p>
+            <div class="pillar-spark" aria-hidden="true">
+              <svg viewBox="0 0 260 44" width="100%" height="44" preserveAspectRatio="none">
+                <path class="sp-noisy" d="M8,28 L22,25 L34,11 L46,24 L68,20 L84,18 L98,7 L112,21 L136,24 L158,29 L174,14 L188,28 L216,25 L234,20 L252,18" />
+                <path class="sp-line" d="M8,29 C55,14 105,14 148,27 C190,37 225,26 252,19" />
+              </svg>
+            </div>
             <ul class="pillar-tags">
               <li>Physics-Informed ML</li>
               <li>CGM &amp; Sleep Thermoregulation</li>
@@ -176,13 +232,15 @@
             <p class="section-note"><code>*</code> denotes equal first-author contribution; role badges highlight lead and corresponding authorship.</p>
           </div>
           <div class="filter-bar" role="tablist" aria-label="Filter publications">
-            <button class="filter-chip active" data-filter="all" type="button">All</button>
-            <button class="filter-chip" data-filter="lead" type="button">First / Co-First</button>
-            <button class="filter-chip" data-filter="ehr" type="button">Trials, Biobanks &amp; Biomarkers</button>
-            <button class="filter-chip" data-filter="wearables" type="button">Wearables &amp; Waveforms</button>
-            <button class="filter-chip" data-filter="code" type="button">Open Code / Data</button>
+            <button class="filter-chip active" role="tab" aria-selected="true" data-filter="all" type="button">All</button>
+            <button class="filter-chip" role="tab" aria-selected="false" data-filter="lead" type="button">First / Co-First</button>
+            <button class="filter-chip" role="tab" aria-selected="false" data-filter="ehr" type="button">Trials, Biobanks &amp; Biomarkers</button>
+            <button class="filter-chip" role="tab" aria-selected="false" data-filter="wearables" type="button">Wearables &amp; Waveforms</button>
+            <button class="filter-chip" role="tab" aria-selected="false" data-filter="code" type="button">Open Code / Data</button>
           </div>
         </div>
+
+        <div class="metrics-strip" id="metrics-strip" aria-label="Portfolio summary metrics"></div>
 
         <div id="pub-list" class="pub-list" aria-live="polite"></div>
       </div>
@@ -233,7 +291,7 @@
           </div>
 
           <div class="tl-item">
-            <div class="tl-time">Prior</div>
+            <div class="tl-time">B.S.</div>
             <div class="tl-body">
               <h3>B.S. in Biomedical Engineering</h3>
               <p class="tl-inst">University of Virginia</p>
